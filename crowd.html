@@ -10,6 +10,8 @@
 body{margin:0 auto;max-width:640px;padding:16px;font-family:system-ui,sans-serif;background:var(--bg);color:var(--fg)}
 h1{font-size:1.5rem}
 label{display:block;margin:12px 0}
+select{font-size:1rem;padding:8px;max-width:100%}
+button{font-size:1rem;padding:10px 14px}
 input[type=number]{width:5em;font-size:1rem;padding:4px}
 canvas{width:100%;border-radius:8px}
 #status{font-size:1.3rem;font-weight:700;padding:14px;border-radius:8px;background:var(--card)}
@@ -21,6 +23,8 @@ canvas{width:100%;border-radius:8px}
 <label>Medium from <input id="low" type="number" value="5"> people</label>
 <label>High alert from <input id="high" type="number" value="12"> people</label>
 <label><input id="file" type="file" accept="image/*,video/*" disabled></label>
+<p><button id="cam" disabled>Start live camera</button> <button id="stop">Stop camera</button></p>
+<label>Camera <select id="list"><option value="">Back camera (default)</option></select></label>
 <div id="status" role="status">Loading AI model…</div>
 <p><canvas id="view" width="0" height="0"></canvas></p>
 
@@ -33,7 +37,7 @@ let model, run = 0;
 
 cocoSsd.load({base: 'mobilenet_v2'}).then(m => {
   model = m;
-  $('file').disabled = false;
+  $('file').disabled = false; $('cam').disabled = false;
   $('status').textContent = 'Ready. Choose a photo or video.';
 }).catch(() => $('status').textContent = 'Model did not load. Check your internet and reload.');
 
@@ -54,7 +58,38 @@ async function detect(source, w, h, id) {
   $('status').style.color = mid && !high ? '#000' : '#fff';
 }
 
+let stream;
+function stopCamera() {
+  if (stream) stream.getTracks().forEach(t => t.stop());
+  stream = null;
+}
+$('list').onchange = () => { if (stream) $('cam').onclick(); };
+$('stop').onclick = () => { run++; stopCamera(); };
+$('cam').onclick = async () => {
+  const id = ++run;
+  stopCamera();
+  $('status').textContent = 'Opening camera…';
+  try {
+    const s = await navigator.mediaDevices.getUserMedia({video: $('list').value ? {deviceId: {exact: $('list').value}} : {facingMode: 'environment'}, audio: false});
+    if (id !== run) return s.getTracks().forEach(t => t.stop());
+    stream = s;
+    const cams = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'videoinput');
+    const current = s.getVideoTracks()[0].getSettings().deviceId;
+    $('list').replaceChildren(...cams.map((c, i) => new Option(c.label || `Camera ${i + 1}`, c.deviceId, false, c.deviceId === current)));
+    const video = document.createElement('video');
+    video.muted = true; video.playsInline = true; video.srcObject = s;
+    await video.play();
+    while (id === run) {
+      await detect(video, video.videoWidth, video.videoHeight, id);
+      await new Promise(requestAnimationFrame);
+    }
+  } catch {
+    $('status').textContent = 'Camera did not open. Allow camera access and try again.';
+  }
+};
+
 $('file').onchange = async e => {
+  stopCamera();
   const file = e.target.files[0];
   if (!file) return;
   const id = ++run, url = URL.createObjectURL(file);
